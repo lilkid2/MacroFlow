@@ -6,6 +6,7 @@ import java.util.UUID
 
 enum class TriggerType {
     QS_TILE_TOGGLE,
+    USB_CAR_TOGGLE,
     MANUAL,
     BATTERY_LEVEL,
     CHARGER_STATE,
@@ -17,7 +18,9 @@ data class TriggerConfig(
     val tileSlot: Int = 1,
     val batteryThreshold: Int = 20,
     val batteryBelow: Boolean = true,
-    val chargerConnected: Boolean = true
+    val chargerConnected: Boolean = true,
+    val autoTriggerOnUsb: Boolean = false,
+    val includeAcChargers: Boolean = false
 )
 
 enum class ActionType {
@@ -100,7 +103,9 @@ object DefaultMacros {
         tileLabel = "AA Head Unit",
         trigger = TriggerConfig(
             type = TriggerType.QS_TILE_TOGGLE,
-            tileSlot = 1
+            tileSlot = 1,
+            autoTriggerOnUsb = true,
+            includeAcChargers = false
         ),
         onActions = listOf(
             MacroAction(

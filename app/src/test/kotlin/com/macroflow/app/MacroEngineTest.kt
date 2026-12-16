@@ -150,6 +150,8 @@ class MacroEngineTest {
         assertEquals("AA Head Unit", macro.tileLabel)
         assertEquals(TriggerType.QS_TILE_TOGGLE, macro.trigger.type)
         assertEquals(1, macro.trigger.tileSlot)
+        assertTrue(macro.trigger.autoTriggerOnUsb)
+        assertFalse(macro.trigger.includeAcChargers)
         assertEquals(1, macro.onActions.size)
         assertEquals(ActionType.SHIZUKU_SHELL, macro.onActions.first().type)
         assertEquals(
@@ -261,7 +263,9 @@ class MacroEngineTest {
             tileSlot = 2,
             batteryThreshold = 30,
             batteryBelow = false,
-            chargerConnected = false
+            chargerConnected = false,
+            autoTriggerOnUsb = true,
+            includeAcChargers = true
         )
         val actions = listOf(
             MacroAction(
@@ -284,8 +288,178 @@ class MacroEngineTest {
             )
         )
 
-        assertEquals(trigger, MacroJsonCodec.decodeTrigger(MacroJsonCodec.encodeTrigger(trigger)))
+        val encodedTrigger = MacroJsonCodec.encodeTrigger(trigger)
+        val decodedTrigger = MacroJsonCodec.decodeTrigger(encodedTrigger)
+        assertEquals(trigger, decodedTrigger)
+        assertTrue(decodedTrigger.autoTriggerOnUsb)
+        assertTrue(decodedTrigger.includeAcChargers)
+
+        // Legacy trigger JSON without new USB flags should default both to false
+        val legacyJson = """{"type":"QS_TILE_TOGGLE","tileSlot":1,"batteryThreshold":20,"batteryBelow":true,"chargerConnected":true}"""
+        val decodedLegacy = MacroJsonCodec.decodeTrigger(legacyJson)
+        assertEquals(TriggerType.QS_TILE_TOGGLE, decodedLegacy.type)
+        assertFalse(decodedLegacy.autoTriggerOnUsb)
+        assertFalse(decodedLegacy.includeAcChargers)
+
         assertEquals(actions, MacroJsonCodec.decodeActions(MacroJsonCodec.encodeActions(actions)))
         assertEquals(constraints, MacroJsonCodec.decodeConstraints(MacroJsonCodec.encodeConstraints(constraints)))
+    }
+
+    @Test
+    fun usbConnectAndDisconnectAutoTogglesDefaultAaHeadUnitMacroAndRefreshesSlot1() = runTest {
+        val repo = FakeMacroRepository()
+        val shell = FakeShellExecutor()
+        val refreshedSlots = mutableListOf<Int>()
+        val engine = MacroEngine(
+            repository = repo,
+            shellExecutor = shell,
+            systemStateProvider = FakeSystemStateProvider(),
+            tileStateRefresher = { refreshedSlots += it }
+        )
+
+        // Connect to car USB -> runs ON command, marks active, logs USB_CAR_CONNECTED, refreshes Slot 1
+        engine.handleUsbConnectionChanged(connected = true, isUsbConnection = true)
+
+        val activeMacro = repo.getMacroByTileSlot(1)!!
+        assertTrue(activeMacro.isActiveState)
+        assertEquals(1, shell.executedCommands.size)
+        assertEquals(
+            DefaultMacros.AA_HEAD_UNIT_ON_COMMAND to ShellMode.SHIZUKU_ONLY,
+            shell.executedCommands[0]
+        )
+        assertEquals(listOf(1), refreshedSlots)
+        assertEquals("USB_CAR_CONNECTED", repo.logs().first().triggerEvent)
+        assertEquals(LogStatus.SUCCESS, repo.logs().first().status)
+
+        // Disconnect from car USB -> runs OFF command, marks inactive, logs USB_CAR_DISCONNECTED, refreshes Slot 1
+        engine.handleUsbConnectionChanged(connected = false, isUsbConnection = true)
+
+        val inactiveMacro = repo.getMacroByTileSlot(1)!!
+        assertFalse(inactiveMacro.isActiveState)
+        assertEquals(2, shell.executedCommands.size)
+        assertEquals(
+            DefaultMacros.AA_HEAD_UNIT_OFF_COMMAND to ShellMode.SHIZUKU_ONLY,
+            shell.executedCommands[1]
+        )
+        assertEquals(listOf(1, 1), refreshedSlots)
+        assertEquals("USB_CAR_DISCONNECTED", repo.logs().first().triggerEvent)
+        assertEquals(LogStatus.SUCCESS, repo.logs().first().status)
+    }
+
+    @Test
+    fun duplicateUsbConnectWhileActiveDoesNotReExecuteOnCommand() = runTest {
+        val repo = FakeMacroRepository()
+        val shell = FakeShellExecutor()
+        val refreshedSlots = mutableListOf<Int>()
+        val engine = MacroEngine(
+            repository = repo,
+            shellExecutor = shell,
+            systemStateProvider = FakeSystemStateProvider(),
+            tileStateRefresher = { refreshedSlots += it }
+        )
+
+        engine.handleUsbConnectionChanged(connected = true, isUsbConnection = true)
+        engine.handleUsbConnectionChanged(connected = true, isUsbConnection = true)
+
+        assertTrue(repo.getMacroByTileSlot(1)!!.isActiveState)
+        assertEquals(1, shell.executedCommands.size)
+        assertEquals(listOf(1), refreshedSlots)
+        assertEquals(1, repo.logs().size)
+
+        // Also ensure disconnect when already inactive does not re-execute OFF command
+        engine.handleUsbConnectionChanged(connected = false, isUsbConnection = true)
+        engine.handleUsbConnectionChanged(connected = false, isUsbConnection = true)
+
+        assertFalse(repo.getMacroByTileSlot(1)!!.isActiveState)
+        assertEquals(2, shell.executedCommands.size)
+        assertEquals(listOf(1, 1), refreshedSlots)
+        assertEquals(2, repo.logs().size)
+    }
+
+    @Test
+    fun nonUsbChargerIgnoredUnlessIncludeAcChargersEnabled() = runTest {
+        val repo = FakeMacroRepository()
+        val shell = FakeShellExecutor()
+        val engine = MacroEngine(
+            repository = repo,
+            shellExecutor = shell,
+            systemStateProvider = FakeSystemStateProvider()
+        )
+
+        // Default seeded AA macro has includeAcChargers == false -> wall AC charger is ignored
+        engine.handleUsbConnectionChanged(connected = true, isUsbConnection = false)
+        assertTrue(shell.executedCommands.isEmpty())
+        assertFalse(repo.getMacroByTileSlot(1)!!.isActiveState)
+        assertTrue(repo.logs().isEmpty())
+
+        // Enable includeAcChargers == true -> wall AC charger now runs ON command
+        val current = repo.getMacroByTileSlot(1)!!
+        repo.saveMacro(
+            current.copy(
+                trigger = current.trigger.copy(includeAcChargers = true)
+            )
+        )
+
+        engine.handleUsbConnectionChanged(connected = true, isUsbConnection = false)
+        assertEquals(1, shell.executedCommands.size)
+        assertEquals(
+            DefaultMacros.AA_HEAD_UNIT_ON_COMMAND to ShellMode.SHIZUKU_ONLY,
+            shell.executedCommands[0]
+        )
+        assertTrue(repo.getMacroByTileSlot(1)!!.isActiveState)
+        assertEquals("USB_CAR_CONNECTED", repo.logs().first().triggerEvent)
+    }
+
+    @Test
+    fun standaloneUsbCarToggleMacroTogglesOnAndOffWithUsbConnection() = runTest {
+        val repo = FakeMacroRepository()
+        val shell = FakeShellExecutor()
+        val refreshedSlots = mutableListOf<Int>()
+        val engine = MacroEngine(
+            repository = repo,
+            shellExecutor = shell,
+            systemStateProvider = FakeSystemStateProvider(),
+            tileStateRefresher = { refreshedSlots += it }
+        )
+
+        val macroId = repo.saveMacro(
+            Macro(
+                name = "Car Dash Script",
+                enabled = true,
+                trigger = TriggerConfig(
+                    type = TriggerType.USB_CAR_TOGGLE,
+                    autoTriggerOnUsb = false,
+                    includeAcChargers = false
+                ),
+                onActions = listOf(
+                    MacroAction(
+                        id = "usb_on",
+                        type = ActionType.SHIZUKU_SHELL,
+                        command = "echo car_connected"
+                    )
+                ),
+                offActions = listOf(
+                    MacroAction(
+                        id = "usb_off",
+                        type = ActionType.SHIZUKU_SHELL,
+                        command = "echo car_disconnected"
+                    )
+                )
+            )
+        )
+
+        engine.handleUsbConnectionChanged(connected = true, isUsbConnection = true)
+        assertTrue(repo.getMacroById(macroId)!!.isActiveState)
+        assertEquals(1, shell.executedCommands.size)
+        assertEquals("echo car_connected" to ShellMode.SHIZUKU_ONLY, shell.executedCommands[0])
+        assertEquals("USB_CAR_CONNECTED", repo.logs().first().triggerEvent)
+        assertTrue(refreshedSlots.isEmpty())
+
+        engine.handleUsbConnectionChanged(connected = false, isUsbConnection = true)
+        assertFalse(repo.getMacroById(macroId)!!.isActiveState)
+        assertEquals(2, shell.executedCommands.size)
+        assertEquals("echo car_disconnected" to ShellMode.SHIZUKU_ONLY, shell.executedCommands[1])
+        assertEquals("USB_CAR_DISCONNECTED", repo.logs().first().triggerEvent)
+        assertTrue(refreshedSlots.isEmpty())
     }
 }

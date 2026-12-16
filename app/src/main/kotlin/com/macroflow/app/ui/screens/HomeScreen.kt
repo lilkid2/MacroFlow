@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,15 +28,18 @@ import androidx.compose.material.icons.filled.AddToQueue
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Power
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -44,6 +48,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,14 +80,32 @@ fun HomeScreen(
     onRunMacroOff: (Macro) -> Unit,
     onAddTile: (Int) -> Unit,
     onToggleBgService: (Boolean) -> Unit,
+    onUpdateAutoUsb: (Macro, Boolean, Boolean) -> Unit,
     onEditMacro: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    var pendingNotificationAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { _ ->
-        onToggleBgService(true)
+        pendingNotificationAction?.invoke()
+        pendingNotificationAction = null
+    }
+
+    fun runWithNotificationPermission(action: () -> Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                pendingNotificationAction = action
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                return
+            }
+        }
+        action()
     }
 
     val slot1Macro = macros.firstOrNull {
@@ -109,11 +135,33 @@ fun HomeScreen(
         if (slot1Macro != null) {
             QuickTileControlCard(
                 macro = slot1Macro,
+                bgServiceRunning = bgServiceRunning,
                 lastReport = lastReport,
                 isExecuting = isExecuting,
                 onStartClick = { onRunMacroOn(slot1Macro) },
                 onStopClick = { onRunMacroOff(slot1Macro) },
                 onAddTileClick = { onAddTile(1) },
+                onToggleAutoUsb = { enabled ->
+                    if (enabled && !bgServiceRunning) {
+                        runWithNotificationPermission {
+                            onUpdateAutoUsb(slot1Macro, true, slot1Macro.trigger.includeAcChargers)
+                        }
+                    } else {
+                        onUpdateAutoUsb(slot1Macro, enabled, slot1Macro.trigger.includeAcChargers)
+                    }
+                },
+                onToggleIncludeAcChargers = { includeAc ->
+                    if (slot1Macro.trigger.autoTriggerOnUsb && !bgServiceRunning) {
+                        runWithNotificationPermission {
+                            onUpdateAutoUsb(slot1Macro, slot1Macro.trigger.autoTriggerOnUsb, includeAc)
+                        }
+                    } else {
+                        onUpdateAutoUsb(slot1Macro, slot1Macro.trigger.autoTriggerOnUsb, includeAc)
+                    }
+                },
+                onStartMonitorClick = {
+                    runWithNotificationPermission { onToggleBgService(true) }
+                },
                 onEditClick = { onEditMacro(slot1Macro.id) }
             )
         }
@@ -122,18 +170,10 @@ fun HomeScreen(
             running = bgServiceRunning,
             enabledMacroCount = macros.count { it.enabled },
             onToggle = { enable ->
-                if (enable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    val granted = ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.POST_NOTIFICATIONS
-                    ) == PackageManager.PERMISSION_GRANTED
-                    if (!granted) {
-                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    } else {
-                        onToggleBgService(true)
-                    }
+                if (enable) {
+                    runWithNotificationPermission { onToggleBgService(true) }
                 } else {
-                    onToggleBgService(enable)
+                    onToggleBgService(false)
                 }
             }
         )
@@ -249,11 +289,15 @@ private fun ShizukuStatusCard(
 @Composable
 private fun QuickTileControlCard(
     macro: Macro,
+    bgServiceRunning: Boolean,
     lastReport: ExecutionReport?,
     isExecuting: Boolean,
     onStartClick: () -> Unit,
     onStopClick: () -> Unit,
     onAddTileClick: () -> Unit,
+    onToggleAutoUsb: (Boolean) -> Unit,
+    onToggleIncludeAcChargers: (Boolean) -> Unit,
+    onStartMonitorClick: () -> Unit,
     onEditClick: () -> Unit
 ) {
     val onCmd = macro.onActions.firstOrNull {
@@ -358,6 +402,94 @@ private fun QuickTileControlCard(
                     Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Stop (OFF)")
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Usb,
+                                contentDescription = null,
+                                tint = if (macro.trigger.autoTriggerOnUsb) {
+                                    MacroAccentColors.Trigger
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                            Column {
+                                Text(
+                                    text = "Auto-toggle on USB Car Connect",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "Plug into car USB -> Start (ON) • Unplug -> Stop (OFF)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Switch(
+                            checked = macro.trigger.autoTriggerOnUsb,
+                            onCheckedChange = onToggleAutoUsb
+                        )
+                    }
+
+                    if (macro.trigger.autoTriggerOnUsb) {
+                        FilterChip(
+                            selected = macro.trigger.includeAcChargers,
+                            onClick = { onToggleIncludeAcChargers(!macro.trigger.includeAcChargers) },
+                            label = { Text("Also trigger on wall chargers") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.Power,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            StatusPill(
+                                label = if (bgServiceRunning) {
+                                    "USB Monitor: Active"
+                                } else {
+                                    "USB Monitor: Not running"
+                                },
+                                ok = bgServiceRunning
+                            )
+                            if (!bgServiceRunning) {
+                                FilledTonalButton(
+                                    onClick = onStartMonitorClick,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                                ) {
+                                    Text("Start Monitor", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -466,9 +598,9 @@ private fun BackgroundEngineCard(
                 )
                 Text(
                     text = if (running) {
-                        "Listening for battery & charger triggers ($enabledMacroCount active macros)"
+                        "Listening for car USB, battery & charger triggers ($enabledMacroCount active macros)"
                     } else {
-                        "Optional foreground service for battery/charger triggers (Quick Settings Tile works even when off)"
+                        "Required for car USB auto-toggle, battery & charger triggers (Quick Settings Tile works even when off)"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant

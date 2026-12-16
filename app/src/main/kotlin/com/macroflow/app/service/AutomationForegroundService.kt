@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.hardware.usb.UsbManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.IBinder
@@ -19,6 +20,7 @@ import com.macroflow.app.MacroFlowApp
 import com.macroflow.app.MainActivity
 import com.macroflow.app.R
 import com.macroflow.app.data.model.TriggerType
+import com.macroflow.app.engine.MacroEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -32,6 +34,8 @@ class AutomationForegroundService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var lastBatteryLevel: Int? = null
+    private var lastUsbCableState: Boolean? = null
+    private var lastAnyPowerState: Boolean? = null
     private var receiverRegistered = false
 
     private val systemEventReceiver = object : BroadcastReceiver() {
@@ -41,6 +45,54 @@ class AutomationForegroundService : Service() {
             val engine = app.container.macroEngine
 
             when (action) {
+                ACTION_USB_STATE -> {
+                    val connected = intent.getBooleanExtra(EXTRA_USB_CONNECTED, false)
+                    val previousUsb = lastUsbCableState
+                    if (connected) {
+                        lastUsbCableState = true
+                        if (previousUsb == false) {
+                            dispatchUsbConnectionChanged(
+                                engine = engine,
+                                connected = true,
+                                isUsbConnection = true
+                            )
+                        }
+                    } else {
+                        lastUsbCableState = false
+                        if (previousUsb == true) {
+                            dispatchUsbConnectionChanged(
+                                engine = engine,
+                                connected = false,
+                                isUsbConnection = true
+                            )
+                        }
+                    }
+                }
+
+                UsbManager.ACTION_USB_ACCESSORY_ATTACHED -> {
+                    val previousUsb = lastUsbCableState
+                    lastUsbCableState = true
+                    if (previousUsb == false) {
+                        dispatchUsbConnectionChanged(
+                            engine = engine,
+                            connected = true,
+                            isUsbConnection = true
+                        )
+                    }
+                }
+
+                UsbManager.ACTION_USB_ACCESSORY_DETACHED -> {
+                    val previousUsb = lastUsbCableState
+                    lastUsbCableState = false
+                    if (previousUsb == true) {
+                        dispatchUsbConnectionChanged(
+                            engine = engine,
+                            connected = false,
+                            isUsbConnection = true
+                        )
+                    }
+                }
+
                 Intent.ACTION_BATTERY_CHANGED -> {
                     val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
                     val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
@@ -56,6 +108,47 @@ class AutomationForegroundService : Service() {
                             }
                         }
                     }
+
+                    val plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
+                    val isUsbPlugged = (plugged and BatteryManager.BATTERY_PLUGGED_USB) != 0
+                    val isNonUsbPlugged = (plugged and (
+                        BatteryManager.BATTERY_PLUGGED_AC or BatteryManager.BATTERY_PLUGGED_WIRELESS
+                        )) != 0
+                    val isAnyPlugged = plugged != 0
+
+                    val previousUsb = lastUsbCableState
+                    val previousPower = lastAnyPowerState
+
+                    if (isUsbPlugged) {
+                        lastUsbCableState = true
+                        lastAnyPowerState = true
+                        if (previousUsb == false) {
+                            dispatchUsbConnectionChanged(
+                                engine = engine,
+                                connected = true,
+                                isUsbConnection = true
+                            )
+                        }
+                    } else if (isNonUsbPlugged || isAnyPlugged) {
+                        lastAnyPowerState = true
+                        if (previousPower == false && lastUsbCableState != true) {
+                            dispatchUsbConnectionChanged(
+                                engine = engine,
+                                connected = true,
+                                isUsbConnection = false
+                            )
+                        }
+                    } else {
+                        lastAnyPowerState = false
+                        if (previousPower == true) {
+                            lastUsbCableState = false
+                            dispatchUsbConnectionChanged(
+                                engine = engine,
+                                connected = false,
+                                isUsbConnection = true
+                            )
+                        }
+                    }
                 }
 
                 Intent.ACTION_POWER_CONNECTED -> {
@@ -64,6 +157,40 @@ class AutomationForegroundService : Service() {
                             type = TriggerType.CHARGER_STATE,
                             isCharging = true
                         )
+                    }
+
+                    val batterySticky = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                    val plugged = batterySticky?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+                    val usbSticky = registerReceiver(null, IntentFilter(ACTION_USB_STATE))
+                    val usbDataConnected = usbSticky?.getBooleanExtra(EXTRA_USB_CONNECTED, false) == true
+
+                    val isUsb = usbDataConnected || (plugged and BatteryManager.BATTERY_PLUGGED_USB) != 0
+                    val isNonUsb = (plugged and (
+                        BatteryManager.BATTERY_PLUGGED_AC or BatteryManager.BATTERY_PLUGGED_WIRELESS
+                        )) != 0
+
+                    val previousUsb = lastUsbCableState
+                    val previousPower = lastAnyPowerState
+
+                    if (isUsb) {
+                        lastUsbCableState = true
+                        lastAnyPowerState = true
+                        if (previousUsb == false) {
+                            dispatchUsbConnectionChanged(
+                                engine = engine,
+                                connected = true,
+                                isUsbConnection = true
+                            )
+                        }
+                    } else if (isNonUsb) {
+                        lastAnyPowerState = true
+                        if (previousPower == false && lastUsbCableState != true) {
+                            dispatchUsbConnectionChanged(
+                                engine = engine,
+                                connected = true,
+                                isUsbConnection = false
+                            )
+                        }
                     }
                 }
 
@@ -74,9 +201,46 @@ class AutomationForegroundService : Service() {
                             isCharging = false
                         )
                     }
+
+                    val wasConnected = lastUsbCableState == true || lastAnyPowerState == true
+                    lastUsbCableState = false
+                    lastAnyPowerState = false
+                    if (wasConnected) {
+                        dispatchUsbConnectionChanged(
+                            engine = engine,
+                            connected = false,
+                            isUsbConnection = true
+                        )
+                    }
                 }
             }
         }
+    }
+
+    private fun dispatchUsbConnectionChanged(
+        engine: MacroEngine,
+        connected: Boolean,
+        isUsbConnection: Boolean
+    ) {
+        serviceScope.launch {
+            engine.handleUsbConnectionChanged(
+                connected = connected,
+                isUsbConnection = isUsbConnection
+            )
+        }
+    }
+
+    private fun initializeConnectionStates() {
+        val batterySticky = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val plugged = batterySticky?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+        val isBatteryUsb = (plugged and BatteryManager.BATTERY_PLUGGED_USB) != 0
+        val isBatteryAnyPower = plugged != 0
+
+        val usbSticky = registerReceiver(null, IntentFilter(ACTION_USB_STATE))
+        val isUsbDataConnected = usbSticky?.getBooleanExtra(EXTRA_USB_CONNECTED, false) == true
+
+        lastUsbCableState = isUsbDataConnected || isBatteryUsb
+        lastAnyPowerState = isBatteryAnyPower
     }
 
     override fun onCreate() {
@@ -93,7 +257,12 @@ class AutomationForegroundService : Service() {
             startForeground(NOTIFICATION_ID, notification)
         }
 
+        initializeConnectionStates()
+
         val filter = IntentFilter().apply {
+            addAction(ACTION_USB_STATE)
+            addAction(UsbManager.ACTION_USB_ACCESSORY_ATTACHED)
+            addAction(UsbManager.ACTION_USB_ACCESSORY_DETACHED)
             addAction(Intent.ACTION_BATTERY_CHANGED)
             addAction(Intent.ACTION_POWER_CONNECTED)
             addAction(Intent.ACTION_POWER_DISCONNECTED)
@@ -136,7 +305,7 @@ class AutomationForegroundService : Service() {
             "MacroFlow Trigger Engine",
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "Keeps battery, power, and system automation triggers active"
+            description = "Keeps USB car connection, battery, power, and system automation triggers active"
         }
         manager.createNotificationChannel(serviceChannel)
     }
@@ -158,7 +327,7 @@ class AutomationForegroundService : Service() {
         return NotificationCompat.Builder(this, SERVICE_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_tile_macro)
             .setContentTitle("MacroFlow Engine Active")
-            .setContentText("Monitoring device triggers in background")
+            .setContentText("Monitoring USB car connection & device triggers")
             .setContentIntent(openAppIntent)
             .setOngoing(true)
             .addAction(0, "Stop", stopIntent)
@@ -169,6 +338,8 @@ class AutomationForegroundService : Service() {
         const val SERVICE_CHANNEL_ID = "macroflow_service"
         const val NOTIFICATION_ID = 1001
         const val ACTION_STOP = "com.macroflow.app.ACTION_STOP_ENGINE"
+        const val ACTION_USB_STATE = "android.hardware.usb.action.USB_STATE"
+        private const val EXTRA_USB_CONNECTED = "connected"
         private const val PREFS_NAME = "macroflow_prefs"
         private const val KEY_BG_ENABLED = "bg_service_enabled"
 

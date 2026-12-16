@@ -65,6 +65,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        viewModel.ensureServiceRunningIfPreferred()
+    }
+
     override fun onResume() {
         super.onResume()
         viewModel.refreshPrivileges()
@@ -146,6 +151,7 @@ private fun MacroFlowAppScaffold(viewModel: MainViewModel) {
                     onRunMacroOff = viewModel::runMacroOff,
                     onAddTile = viewModel::requestAddTile,
                     onToggleBgService = viewModel::toggleBackgroundService,
+                    onUpdateAutoUsb = viewModel::updateAutoUsbTrigger,
                     onEditMacro = { id -> navController.navigate("macro_editor/$id") }
                 )
             }

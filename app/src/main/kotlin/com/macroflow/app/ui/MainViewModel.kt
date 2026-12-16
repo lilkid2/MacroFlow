@@ -12,6 +12,7 @@ import com.macroflow.app.MacroFlowApp
 import com.macroflow.app.R
 import com.macroflow.app.data.model.ExecutionLog
 import com.macroflow.app.data.model.Macro
+import com.macroflow.app.data.model.TriggerType
 import com.macroflow.app.engine.ExecutionReport
 import com.macroflow.app.service.AaHeadUnitTileService
 import com.macroflow.app.service.AutomationForegroundService
@@ -152,12 +153,72 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleBackgroundService(enable: Boolean) {
         if (enable) {
-            AutomationForegroundService.start(app)
-            _uiMessage.value = "Background trigger engine started"
+            val error = runCatching { AutomationForegroundService.start(app) }.exceptionOrNull()
+            _uiMessage.value = if (error == null) {
+                "Background trigger engine started"
+            } else {
+                "Unable to start background trigger engine: ${error.localizedMessage ?: "unknown error"}"
+            }
         } else {
             AutomationForegroundService.stop(app)
             _uiMessage.value = "Background trigger engine stopped"
         }
+    }
+
+    fun updateAutoUsbTrigger(
+        macro: Macro,
+        enabled: Boolean,
+        includeAcChargers: Boolean = macro.trigger.includeAcChargers
+    ) {
+        viewModelScope.launch {
+            val updated = macro.copy(
+                trigger = macro.trigger.copy(
+                    autoTriggerOnUsb = enabled,
+                    includeAcChargers = includeAcChargers
+                ),
+                updatedAt = System.currentTimeMillis()
+            )
+            container.repository.saveMacro(updated)
+            container.tileStateRefresher(1)
+            container.tileStateRefresher(2)
+
+            val startError = if (enabled && !bgServiceRunning.value) {
+                runCatching { AutomationForegroundService.start(app) }.exceptionOrNull()
+            } else {
+                null
+            }
+
+            _uiMessage.value = when {
+                startError != null ->
+                    "USB auto-toggle saved, but monitor failed to start: ${startError.localizedMessage ?: "unknown error"}"
+                !enabled ->
+                    "USB car auto-toggle disabled"
+                macro.trigger.autoTriggerOnUsb && includeAcChargers != macro.trigger.includeAcChargers ->
+                    if (includeAcChargers) {
+                        "USB auto-toggle now also triggers on wall AC chargers"
+                    } else {
+                        "USB auto-toggle restricted to car / USB data connections"
+                    }
+                else ->
+                    "USB car auto-toggle enabled"
+            }
+        }
+    }
+
+    fun ensureServiceRunningIfPreferred() {
+        if (AutomationForegroundService.isBackgroundServiceEnabled(app) && !bgServiceRunning.value) {
+            runCatching { AutomationForegroundService.start(app) }
+        }
+    }
+
+    fun ensureUsbMonitoringIfEnabled() {
+        ensureServiceRunningIfPreferred()
+    }
+
+    fun isUsbMonitoringActive(macro: Macro): Boolean {
+        return macro.enabled &&
+            (macro.trigger.autoTriggerOnUsb || macro.trigger.type == TriggerType.USB_CAR_TOGGLE) &&
+            bgServiceRunning.value
     }
 
     fun requestAddTile(slot: Int) {

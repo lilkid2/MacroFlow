@@ -31,6 +31,7 @@ class MacroEngine(
     private val tileStateRefresher: (slot: Int) -> Unit = {}
 ) {
     private val executionMutex = Mutex()
+    private val usbEventMutex = Mutex()
 
     suspend fun executeTileSlot(slot: Int, targetActive: Boolean? = null): ExecutionReport {
         repository.ensureDefaultMacrosSeeded()
@@ -207,6 +208,37 @@ class MacroEngine(
             durationMs = duration,
             newActiveState = newActiveState
         )
+    }
+
+    suspend fun handleUsbConnectionChanged(
+        connected: Boolean,
+        isUsbConnection: Boolean
+    ) = usbEventMutex.withLock {
+        repository.ensureDefaultMacrosSeeded()
+        val macros = repository.getAllMacros().filter { macro ->
+            macro.enabled && (
+                macro.trigger.type == TriggerType.USB_CAR_TOGGLE ||
+                    macro.trigger.autoTriggerOnUsb
+                )
+        }
+        for (macro in macros) {
+            if (connected) {
+                if (!isUsbConnection && !macro.trigger.includeAcChargers) continue
+                if (macro.isActiveState) continue
+                executeMacro(
+                    macro = macro,
+                    turnOn = true,
+                    triggerEvent = "USB_CAR_CONNECTED"
+                )
+            } else {
+                if (!macro.isActiveState) continue
+                executeMacro(
+                    macro = macro,
+                    turnOn = false,
+                    triggerEvent = "USB_CAR_DISCONNECTED"
+                )
+            }
+        }
     }
 
     suspend fun handleSystemTrigger(

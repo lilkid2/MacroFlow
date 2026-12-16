@@ -183,6 +183,12 @@ private fun MacroCard(
                     text = triggerBadgeText(macro),
                     color = MacroAccentColors.Trigger
                 )
+                if (macro.trigger.autoTriggerOnUsb && macro.trigger.type != TriggerType.USB_CAR_TOGGLE) {
+                    MacroBadge(
+                        text = "USB Auto",
+                        color = MacroAccentColors.Trigger
+                    )
+                }
                 MacroBadge(
                     text = "ON: ${macro.onActions.size} action(s)",
                     color = MacroAccentColors.OnAction
@@ -251,6 +257,7 @@ private fun MacroBadge(text: String, color: androidx.compose.ui.graphics.Color) 
 private fun triggerBadgeText(macro: Macro): String {
     return when (macro.trigger.type) {
         TriggerType.QS_TILE_TOGGLE -> "Quick Tile Slot ${macro.trigger.tileSlot}"
+        TriggerType.USB_CAR_TOGGLE -> "USB Car Connect/Disconnect"
         TriggerType.MANUAL -> "Manual"
         TriggerType.BATTERY_LEVEL -> {
             val dir = if (macro.trigger.batteryBelow) "<=" else ">="

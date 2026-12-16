@@ -205,6 +205,13 @@ fun MacroEditorScreen(
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
+                        FilterChip(
+                            selected = trigger.autoTriggerOnUsb,
+                            onClick = {
+                                trigger = trigger.copy(autoTriggerOnUsb = !trigger.autoTriggerOnUsb)
+                            },
+                            label = { Text("Also auto-toggle on USB connect/disconnect") }
+                        )
                     }
 
                     TriggerType.BATTERY_LEVEL -> {
@@ -252,11 +259,24 @@ fun MacroEditorScreen(
 
                     else -> Unit
                 }
+
+                if (trigger.type == TriggerType.USB_CAR_TOGGLE || trigger.autoTriggerOnUsb) {
+                    FilterChip(
+                        selected = trigger.includeAcChargers,
+                        onClick = {
+                            trigger = trigger.copy(includeAcChargers = !trigger.includeAcChargers)
+                        },
+                        label = { Text("Include wall AC chargers (not just USB data)") }
+                    )
+                }
             }
+
+            val isToggleTrigger = trigger.type == TriggerType.QS_TILE_TOGGLE ||
+                trigger.type == TriggerType.USB_CAR_TOGGLE
 
             // ON ACTIONS SECTION
             EditorSectionCard(
-                title = if (trigger.type == TriggerType.QS_TILE_TOGGLE) "ON Actions (Tile Turned ON)" else "Actions",
+                title = if (isToggleTrigger) "ON Actions (Turned ON / Connected)" else "Actions",
                 accent = MacroAccentColors.OnAction
             ) {
                 ActionListEditor(
@@ -268,9 +288,9 @@ fun MacroEditorScreen(
             }
 
             // OFF ACTIONS SECTION
-            if (trigger.type == TriggerType.QS_TILE_TOGGLE) {
+            if (isToggleTrigger) {
                 EditorSectionCard(
-                    title = "OFF Actions (Tile Turned OFF)",
+                    title = "OFF Actions (Turned OFF / Disconnected)",
                     accent = MacroAccentColors.OffAction
                 ) {
                     ActionListEditor(
@@ -645,6 +665,7 @@ private fun AddConstraintDialog(
 
 private fun triggerTypeLabel(type: TriggerType): String = when (type) {
     TriggerType.QS_TILE_TOGGLE -> "Quick Settings Tile Toggle"
+    TriggerType.USB_CAR_TOGGLE -> "USB Car Connect / Disconnect"
     TriggerType.MANUAL -> "Manual Run"
     TriggerType.BATTERY_LEVEL -> "Battery Level Threshold"
     TriggerType.CHARGER_STATE -> "Charger Connected / Disconnected"
