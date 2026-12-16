@@ -12,7 +12,7 @@ Out of the box, MacroFlow seeds an **Android Auto Head Unit** macro bound to **Q
   ```
 - **Tile Turned OFF (`SHIZUKU_SHELL`)**:
   ```sh
-  am stop-service com.google.android.projection.gearhead/com.google.android.projection.gearhead.companion.DeveloperHeadUnitNetworkService
+  am stop-service -n com.google.android.projection.gearhead/com.google.android.projection.gearhead.companion.DeveloperHeadUnitNetworkService || am force-stop com.google.android.projection.gearhead
   ```
 
 The tile state only flips when the shell command exits with code `0`; failures preserve the previous state and record full stdout/stderr and duration in the **Logs** tab.

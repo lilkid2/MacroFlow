@@ -91,8 +91,10 @@ data class ExecutionLog(
 object DefaultMacros {
     const val AA_HEAD_UNIT_ON_COMMAND =
         "am start-foreground-service -W com.google.android.projection.gearhead/com.google.android.projection.gearhead.companion.DeveloperHeadUnitNetworkService"
-    const val AA_HEAD_UNIT_OFF_COMMAND =
+    const val LEGACY_AA_HEAD_UNIT_OFF_COMMAND =
         "am stop-service com.google.android.projection.gearhead/com.google.android.projection.gearhead.companion.DeveloperHeadUnitNetworkService"
+    const val AA_HEAD_UNIT_OFF_COMMAND =
+        "am stop-service -n com.google.android.projection.gearhead/com.google.android.projection.gearhead.companion.DeveloperHeadUnitNetworkService || am force-stop com.google.android.projection.gearhead"
 
     fun androidAutoHeadUnit(now: Long = System.currentTimeMillis()): Macro = Macro(
         id = 0L,

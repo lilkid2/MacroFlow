@@ -49,6 +49,27 @@ class RoomMacroRepository(
             if (macroDao.count() == 0) {
                 val defaultMacro = DefaultMacros.androidAutoHeadUnit()
                 macroDao.upsert(defaultMacro.toEntity())
+            } else {
+                val now = System.currentTimeMillis()
+                macroDao.getAll().map { it.toDomain() }.forEach { macro ->
+                    var changed = false
+                    val migratedOffActions = macro.offActions.map { action ->
+                        if (action.command.trim() == DefaultMacros.LEGACY_AA_HEAD_UNIT_OFF_COMMAND) {
+                            changed = true
+                            action.copy(command = DefaultMacros.AA_HEAD_UNIT_OFF_COMMAND)
+                        } else {
+                            action
+                        }
+                    }
+                    if (changed) {
+                        macroDao.upsert(
+                            macro.copy(
+                                offActions = migratedOffActions,
+                                updatedAt = now
+                            ).toEntity()
+                        )
+                    }
+                }
             }
         }
     }

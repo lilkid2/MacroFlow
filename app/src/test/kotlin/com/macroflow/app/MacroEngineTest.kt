@@ -161,7 +161,7 @@ class MacroEngineTest {
         assertEquals(1, macro.offActions.size)
         assertEquals(ActionType.SHIZUKU_SHELL, macro.offActions.first().type)
         assertEquals(
-            "am stop-service com.google.android.projection.gearhead/com.google.android.projection.gearhead.companion.DeveloperHeadUnitNetworkService",
+            "am stop-service -n com.google.android.projection.gearhead/com.google.android.projection.gearhead.companion.DeveloperHeadUnitNetworkService || am force-stop com.google.android.projection.gearhead",
             macro.offActions.first().command
         )
     }
