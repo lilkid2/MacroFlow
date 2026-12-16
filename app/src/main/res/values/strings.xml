@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">MacroFlow</string>
+    <string name="tile_aa_head_unit">AA Head Unit</string>
+    <string name="tile_custom_macro">Macro Tile 2</string>
+</resources>

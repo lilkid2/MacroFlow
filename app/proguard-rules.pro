@@ -1,0 +1,3 @@
+-keep class com.macroflow.app.shizuku.ShellUserService { *; }
+-keep class com.macroflow.app.shizuku.IShellUserService { *; }
+-keep class com.macroflow.app.shizuku.IShellUserService$Stub { *; }
